@@ -254,10 +254,28 @@ a{color:var(--accent)}
   // Un dependiente solo cuenta si parece nombre de persona: palabras de 3+ letras que no sean palabras comunes
   const PALABRAS_COMUNES = new Set(("ASI COMO DE LA EL LOS LAS Y PARA POR CON DEL AL EN QUE SE SU SUS UN UNA NO SI ES LO MAS PERO SIN SOBRE ENTRE " +
     "HASTA DESDE TODO TODOS DICHO DICHA DATOS NOMBRE FECHA FIRMA PAGO TOTAL PERDIDA CLIENTE ASEGURADO ASEGURADA TITULAR POLIZA SEGURO GASTOS " +
-    "MEDICOS MAYORES CANDIDATO REEMBOLSO FACTURA RECIBO CUENTA BANCO MONTO IMPORTE PACIENTE HOSPITAL").split(" "));
+    "MEDICOS MAYORES CANDIDATO REEMBOLSO FACTURA RECIBO CUENTA BANCO MONTO IMPORTE PACIENTE HOSPITAL " +
+    "AVISO DAR NOTARIA PUBLICA AGENTE ASEGURADORA TRAMITE EPISODIO PERSONA FISICA FTSICA MORAL DEDUCIBLE COASEGURO CLAVE PROD SERV " +
+    "CANCER CENTER TEC CASO CODIGO CONTRATO TARJETA CIUDAD ESTADO CDMX MEXICO METLIFE GNP AXA SEGUROS HEALTH CARE PLANT FAW SERVICIOS " +
+    "SERVICIO MEDICA MEDICO CLINICA LABORATORIO FARMACIA GRUPO NACIONAL PROVINCIAL ASOCIACION SOCIEDAD ANONIMA CAPITAL VARIABLE CENTRO " +
+    "INSTITUTO UNIDAD TORRE CALLE COLONIA AVENIDA FEMENINO MASCULINO SEXO ANTECEDENTES DIAGNOSTICO SUCURSAL EDAD NACIMIENTO PARENTESCO " +
+    "CONYUGE HIJO HIJA ESPOSA ESPOSO PROCEDIMIENTO CIRUGIA CONSULTA TRATAMIENTO PADECIMIENTO ENFERMEDAD ACCIDENTE URGENCIAS ESTUDIOS " +
+    "RECETA NOTA INFORME ONCOLOGICO ONCOLOGIA TERAPIA SOLICITA PROGRAMACION PADRE MADRE TUTOR QUIMIOTERAPIA RADIOTERAPIA PADECIMIENTOS " +
+    "DIAGNOSTICOS ENFERMEDADES TRATAMIENTOS CONSULTAS CIRUGIAS RECLAMACION").split(" "));
+  // Raíces de términos médicos: un «nombre» que las contenga no es una persona
+  const MEDICOS = ("INFART CANCER DIABET CATARAT TIROID FRACTUR HERNI TUMOR ONCOLOG QUIMIO RADIO CARDI NEUMO NEFR RENAL HEPAT GASTR OFTALM " +
+    "OTORRIN TRAUMA ORTOP GINEC OBSTETR PEDIATR PSIQ NEURO DERMAT UROL ENDOCRIN HIPERT ARTRI OSTEO LEUCEM ANEMI EMBARAZ PARTO CESARE APENDI " +
+    "VESICUL COLECIST PROSTAT MAMA MASTECT BIOPS ULTRASON TOMOGRAF RESONANC RAYOS SANGRE COVID INFECC FIEBRE DOLOR LESION QUEMAD CIRUG QUIRUR " +
+    "ANESTES HOSPITAL CLINIC SANATORIO FARMAC MEDICAM").split(" ");
+  // RFC de aseguradoras: aparecen en sus documentos, nunca son el RFC de un asegurado
+  const RFC_ASEGURADORAS = new Set(["GNP9211244P0", "ASE931116231", "MME920427EM3", "SAT8410245V8", "SMN930802FN9", "QCS931209G49", "MTE440316E54"]);
+  // Empresas contratantes de las pólizas de grupo: aparecen en todos sus documentos, no compiten como asegurado
+  const EMPRESAS_GRUPO = ["SAYER LACK", "BANCO DE ALIMENTOS", "BANCOS DE ALIMENTOS", "BAMX"];
+  // El agente firma los formatos de todos: su nombre y su RFC no identifican a nadie
+  const AGENTES = ["ERNESTO ANTONIO ARVIZU VARELA", "ERNESTO ARVIZU VARELA"];
   function nombreDePersona(p){
     const t = normaliza(p).split(" ").filter(w => w && !["DE", "LA", "DEL", "LOS", "LAS", "Y", "MA", "MARIA", "DA", "DAS", "DO", "DOS", "DI", "VAN", "VON"].includes(w));   // partículas de nombre
-    return t.length >= 2 && t.every(w => w.length >= 3 && !PALABRAS_COMUNES.has(w));
+    return t.length >= 2 && t.every(w => w.length >= 3 && !PALABRAS_COMUNES.has(w) && !MEDICOS.some(m => w.startsWith(m)));
   }
   function variantes(nombre){
     const t = normaliza(nombre).split(" ").filter(Boolean);
@@ -282,17 +300,30 @@ a{color:var(--accent)}
     return [...new Set([...GRUPOS.map(g => g.carpeta), SIN_GRUPO, ...estado.asegurados.map(a => a.cartera).filter(Boolean)])];
   }
   function prepararBase(lista){
-    estado.asegurados = (lista || []).map(a => {
+    const contiene = (n, e) => (" " + normaliza(n) + " ").includes(" " + e + " ");
+    lista = (lista || []).filter(a => !EMPRESAS_GRUPO.some(e => contiene(a.nombre, e) || contiene(a.cliente, e))
+      && !AGENTES.includes(normaliza(a.nombre)) && !AGENTES.includes(normaliza(a.cliente)));
+    const textoDe = (x) => typeof x === "string" ? x : (x && (x.nombre || x.poliza)) || "";
+    estado.asegurados = lista.map(a => {
       const fichas = (n) => normaliza(n).split(" ").filter(w => w.length >= 3 && !PALABRAS_VACIAS.has(w));
       const cortos = a.cliente && normaliza(a.cliente) !== normaliza(a.nombre) && fichas(a.cliente).length >= 2 ? variantes(a.cliente) : [];
       const t = normaliza(a.nombre).split(" ").filter(Boolean);
       // «APELLIDO1 APELLIDO2 NOMBRE» -> «NOMBRE APELLIDO1» y «NOMBRE APELLIDO1 APELLIDO2 -> NOMBRE APELLIDO1»: así se escribe a mano
-      const nomApe = t.length >= 3 ? [[t[t.length - 1], t[0]].join(" "), [t[0], t[1]].join(" ")] : [];
-      return { ...a, _nombre: normaliza(a.nombre), _nombres: [...variantes(a.nombre), ...cortos], _nomApe: nomApe, _tokens: fichas(a.nombre), _rfc: normaliza(a.rfc).replace(/ /g, ""),
-        _personas: (a.personas || []).filter(nombreDePersona).map(p => ({ nombre: p, _n: normaliza(p), _ns: variantes(p), _tokens: fichas(p) })),
-        _polizas: (a.polizas || []).map(p => normaliza(p).replace(/ /g, "")).filter(p => p.length >= 5),
-        _txt: normaliza([a.nombre, a.rfc, a.cliente, ...(a.personas || []), ...(a.polizas || [])].join(" ")) };
+      const PART = ["DE", "LA", "DEL", "LOS", "LAS", "Y", "MA", "MARIA", "DA", "DAS", "DO", "DOS", "DI", "VAN", "VON"];
+      const nomApe = t.length >= 3 ? [[t[t.length - 1], t[0]], [t[0], t[1]]].filter(x => x.every(w => w.length >= 3 && !PART.includes(w))).map(x => x.join(" ")) : [];
+      const alias = (a.alias || []).flatMap(variantes);   // otras formas del nombre (la carpeta de Lau, el nombre de soltera…)
+      const rfc = normaliza(a.rfc).replace(/ /g, "");
+      const personas = (a.personas || []).map(textoDe);
+      return { ...a, _nombre: normaliza(a.nombre), _nombres: [...variantes(a.nombre), ...cortos, ...alias], _nomApe: nomApe, _tokens: fichas(a.nombre),
+        _rfc: RFC_ASEGURADORAS.has(rfc) ? "" : rfc,
+        _personas: personas.filter(p => nombreDePersona(p) && !AGENTES.includes(normaliza(p))).map(p => ({ nombre: p, _n: normaliza(p), _ns: variantes(p), _tokens: fichas(p) })),
+        _polizas: (a.polizas || []).map(p => normaliza(textoDe(p)).replace(/ /g, "")).filter(p => p.length >= 5),
+        _txt: normaliza([a.nombre, a.rfc, a.cliente, ...personas, ...(a.polizas || []).map(textoDe)].join(" ")) };
     });
+    // Una póliza registrada en 2 o más asegurados (la del grupo) no identifica a nadie
+    const cuantas = new Map();
+    estado.asegurados.forEach(a => new Set(a._polizas).forEach(x => cuantas.set(x, (cuantas.get(x) || 0) + 1)));
+    estado.asegurados.forEach(a => { a._polizas = a._polizas.filter(x => cuantas.get(x) === 1); });
     estado.carteraDe = new Map(estado.asegurados.map(a => [a.cliente, a.cartera]));
     pintarBase();
   }
@@ -304,7 +335,8 @@ a{color:var(--accent)}
 
   // Coincidencias locales: RFC, nombre completo, póliza o persona relacionada (dependiente, titular)
   function coincidencias(texto){
-    const N = " " + normaliza(texto) + " ";
+    let N = " " + normaliza(texto) + " ";
+    for (const ag of AGENTES) for (const v of variantes(ag)) N = N.split(" " + v + " ").join(" QXQ ");
     const sinEsp = N.replace(/ /g, "");
     const palabras = new Set(N.trim().split(" "));
     const porCliente = new Map();
@@ -317,7 +349,7 @@ a{color:var(--accent)}
       if (a._rfc.length >= 12 && sinEsp.includes(a._rfc)) anota(a, 100, `RFC ${a.rfc}`);
       if (a._tokens.length >= 2 && a._nombres.some(v => N.includes(" " + v + " "))) anota(a, 92, "nombre completo del asegurado");
       else if (a._tokens.length >= 2 && a._tokens.every(w => palabras.has(w))) anota(a, 78, "todas las palabras del nombre");
-      else if ((a._nomApe || []).some(v => N.includes(" " + v + " "))) anota(a, 82, "nombre y primer apellido");
+      else if ((a._nomApe || []).some(v => N.includes(" " + v + " "))) anota(a, 70, "nombre y primer apellido");
       else if (a._tokens.length >= 3 && a._tokens.filter(w => palabras.has(w)).length >= a._tokens.length - 1) anota(a, 55, "nombre casi completo");
       for (const p of a._polizas) if (palabras.has(p) || sinEsp.includes(p) && p.length >= 8) anota(a, 85, `póliza ${p}`);
       for (const p of a._personas) {
@@ -611,7 +643,9 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
   function decidir(it, locales, ia, cfdi){
     const enCatalogo = (c) => c && estado.catalogo.includes(c);
     const top = locales[0], seg = locales[1];
-    const unico = top && (!seg || seg.score <= top.score - 15);
+    const unico = top && (!seg || seg.score <= top.score - 15 || (top.score >= 100 && seg.score < 100));
+    // El RFC suele ser del TITULAR del contrato (esposo, padre) y el nombre, de la persona del documento: Lau archiva por la persona
+    const rfcDeTitular = top && /^RFC/.test(top.razon) && seg && seg.score >= 80 && !/^RFC/.test(seg.razon);
     it.nombre_leido = (ia && ia.nombre_leido) || (cfdi && cfdi.receptor) || "";
     it.candidatos = locales;
     // Documento de la póliza de grupo completa: va a <Grupo>/_Póliza de grupo, no a una persona
@@ -628,8 +662,14 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     it.nivel = "asegurado";
     const iaCliente = ia && enCatalogo(ia.cliente) ? ia.cliente : null;
     let cliente = null, confianza = "Ninguna", por = "no identificado";
-    if (top && top.score >= 90 && unico && (!iaCliente || iaCliente === top.cliente)) {
+    if (rfcDeTitular) {
+      cliente = iaCliente && [top.cliente, seg.cliente].includes(iaCliente) ? iaCliente : seg.cliente; confianza = "Media";
+      por = "nombre en el documento"; it.aviso = `El RFC es de ${top.cliente} (quizá el titular) y el documento nombra a ${seg.cliente}: confirma de quién es`;
+      it.candidatos = [seg, top, ...locales.filter(c => c !== seg && c !== top)];
+    } else if (top && top.score >= 90 && unico && (!iaCliente || iaCliente === top.cliente)) {
       cliente = top.cliente; confianza = "Alta"; por = top.score === 100 ? "RFC" : "nombre completo";
+    } else if (top && /^relacionado/.test(top.razon) && top.score === 80 && (!seg || seg.score < 65) && (!iaCliente || iaCliente === top.cliente)) {
+      cliente = top.cliente; confianza = "Alta"; por = `dependiente registrado (${top.razon.replace(/^relacionado: /, "")})`;   // hijo, cónyuge, tutor
     } else if (iaCliente && ia.confianza === "Alta" && locales.some(c => c.cliente === iaCliente && c.score >= 65)) {
       cliente = iaCliente; confianza = "Alta"; por = "nombre completo (Claude y buscador)";
     } else if (iaCliente) {
@@ -664,6 +704,9 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
         cliente = pc.cliente; confianza = "Alta"; por = cliente === (top && top.cliente) ? `${razon} + ${por || top.razon}` : razon;
       }
     }
+    // Lau archiva los documentos de esta persona en la carpeta de otra (p. ej. el esposo titular en la carpeta de ella)
+    const reg = cliente && estado.asegurados.find(a => a.cliente === cliente);
+    if (reg && reg.archivar_en && enCatalogo(reg.archivar_en)) { por = `${por} · Lau lo archiva en ${reg.archivar_en}`; cliente = reg.archivar_en; }
     // El documento menciona un grupo distinto al del asegurado: no se guarda sin que Lau lo vea
     const carteraCliente = cliente ? estado.carteraDe.get(cliente) : "";
     if (cliente && it.grupoLeido && carteraCliente && carteraCliente !== it.grupoLeido) {
