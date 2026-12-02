@@ -109,3 +109,33 @@ def test_volver_a_guardar_lo_mismo_no_duplica(tmp_path):
     assert [x["destino"] for x in segundo] == [x["destino"] for x in primero]
     assert all(x.get("duplicado") and x["resultado"] == "colocado" for x in segundo)
     assert len([p for p in arval.rglob("*") if p.is_file() and "_Embudo" not in p.parts and MARCA not in p.parts]) == 2
+
+
+def test_empresa_afectado_y_siniestro(tmp_path):
+    arval = tmp_path / "Arval"
+    (arval / MARCA).mkdir(parents=True)
+    # Carpeta que Lau ya tenía: la del alumno con la fecha del siniestro delante
+    (arval / "ARVAL CLIENTES" / "ESCUELA EJEMPLO" / "010124 LUIS PRUEBA SOTO").mkdir(parents=True)
+    docs = [
+        {"nombre": "receta.pdf", "cliente": "ESCUELA EJEMPLO", "cartera": "ARVAL CLIENTES", "afectado": "LUIS PRUEBA SOTO", "tipo": "Receta", "fecha_doc": "2026-10-20"},
+        {"nombre": "carta.pdf", "cliente": "ESCUELA EJEMPLO", "cartera": "ARVAL CLIENTES", "afectado": "LUIS PRUEBA SOTO", "tipo": "Otro", "fecha_doc": "2026-10-22",
+         "siniestro": "2026 HI-0001"},
+        {"nombre": "poliza.pdf", "cliente": None, "nivel": "grupo", "empresa": "ESCUELA EJEMPLO", "cartera": "ARVAL CLIENTES", "tipo": "Operación de seguro (no reembolso)"},
+        {"nombre": "finiquito.pdf", "cliente": "ESCUELA EJEMPLO", "cartera": "ARVAL CLIENTES", "afectado": "ANA NUEVA RUIZ", "tipo": "Finiquito o dictamen",
+         "siniestro": "2026HI0002"},
+    ]
+    r = colocar_paquete(_paquete(tmp_path, docs), arval, hoy=date(2026, 10, 30))
+    d = {x["nombre"]: x["destino"] for x in r}
+    # el evento abierto de la receta toma el número del siniestro cuando llega la carta (se renombra, no se duplica)
+    assert d["receta.pdf"].split("/")[:3] == ["ARVAL CLIENTES", "ESCUELA EJEMPLO", "010124 LUIS PRUEBA SOTO"]
+    assert d["carta.pdf"].startswith("ARVAL CLIENTES/ESCUELA EJEMPLO/010124 LUIS PRUEBA SOTO/2026-10_Siniestro 2026 HI-0001/")
+    assert (arval / d["carta.pdf"]).exists()
+    receta = list((arval / "ARVAL CLIENTES" / "ESCUELA EJEMPLO" / "010124 LUIS PRUEBA SOTO").rglob("*RECETA*"))
+    assert len(receta) == 1 and "Siniestro" in receta[0].parent.name
+    assert d["poliza.pdf"].startswith("ARVAL CLIENTES/ESCUELA EJEMPLO/_Póliza de grupo/")
+    assert d["finiquito.pdf"].startswith("ARVAL CLIENTES/ESCUELA EJEMPLO/ANA NUEVA RUIZ/2026-10_Siniestro 2026HI0002/")
+    # un segundo documento del mismo siniestro (escrito distinto) cae en la misma carpeta
+    r2 = colocar_paquete(_paquete(tmp_path, [{"nombre": "factura.pdf", "cliente": "ESCUELA EJEMPLO", "cartera": "ARVAL CLIENTES",
+                                              "afectado": "LUIS PRUEBA SOTO", "tipo": "Factura PDF", "siniestro": "2026HI0001", "fecha_doc": "2026-12-01"}]),
+                         arval, hoy=date(2026, 12, 5))
+    assert "/2026-10_Siniestro 2026 HI-0001/" in r2[0]["destino"]

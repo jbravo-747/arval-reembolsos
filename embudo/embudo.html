@@ -314,9 +314,12 @@ a{color:var(--accent)}
       const alias = (a.alias || []).flatMap(variantes);   // otras formas del nombre (la carpeta de Lau, el nombre de soltera…)
       const rfc = normaliza(a.rfc).replace(/ /g, "");
       const personas = (a.personas || []).map(textoDe);
+      const afectados = (a.afectados || []).map(textoDe).filter(Boolean);   // empresa: alumnos o trabajadores con siniestros
       return { ...a, _nombre: normaliza(a.nombre), _nombres: [...variantes(a.nombre), ...cortos, ...alias], _nomApe: nomApe, _tokens: fichas(a.nombre),
         _rfc: RFC_ASEGURADORAS.has(rfc) ? "" : rfc,
         _personas: personas.filter(p => nombreDePersona(p) && !AGENTES.includes(normaliza(p))).map(p => ({ nombre: p, _n: normaliza(p), _ns: variantes(p), _tokens: fichas(p) })),
+        _afectados: afectados.map(p => ({ nombre: p, _ns: variantes(p), _tokens: fichas(p) })),
+        _empresa: afectados.length > 0 || /EMPRESA/i.test(a.tipo || ""),
         _polizas: (a.polizas || []).map(p => normaliza(textoDe(p)).replace(/ /g, "")).filter(p => p.length >= 5),
         _txt: normaliza([a.nombre, a.rfc, a.cliente, ...personas, ...(a.polizas || []).map(textoDe)].join(" ")) };
     });
@@ -340,10 +343,12 @@ a{color:var(--accent)}
     const sinEsp = N.replace(/ /g, "");
     const palabras = new Set(N.trim().split(" "));
     const porCliente = new Map();
-    const anota = (a, score, razon) => {
+    const anota = (a, score, razon, afectado) => {
       const k = a.cliente; if (!k) return;
       const prev = porCliente.get(k);
-      if (!prev || prev.score < score) porCliente.set(k, { cliente: k, cartera: a.cartera, asegurado: a.nombre, score, razon });
+      if (!prev || prev.score < score || (prev.score === score && afectado && !prev.afectado))   // a igual puntaje gana la que dice el afectado
+        porCliente.set(k, { cliente: k, cartera: a.cartera, asegurado: a.nombre, score, razon, afectado: afectado || (prev && prev.afectado) || null });
+      else if (afectado && !prev.afectado) prev.afectado = afectado;
     };
     for (const a of estado.asegurados) {
       if (a._rfc.length >= 12 && sinEsp.includes(a._rfc)) anota(a, 100, `RFC ${a.rfc}`);
@@ -352,6 +357,10 @@ a{color:var(--accent)}
       else if ((a._nomApe || []).some(v => N.includes(" " + v + " "))) anota(a, 70, "nombre y primer apellido");
       else if (a._tokens.length >= 3 && a._tokens.filter(w => palabras.has(w)).length >= a._tokens.length - 1) anota(a, 55, "nombre casi completo");
       for (const p of a._polizas) if (palabras.has(p) || sinEsp.includes(p) && p.length >= 8) anota(a, 85, `póliza ${p}`);
+      for (const p of a._afectados || []) {   // empresa > afectado: el alumno o trabajador del siniestro
+        if (p._tokens.length >= 2 && p._ns.some(v => N.includes(" " + v + " "))) anota(a, 92, `afectado: ${p.nombre}`, p.nombre);
+        else if (p._tokens.length >= 3 && p._tokens.every(w => palabras.has(w))) anota(a, 78, `afectado: ${p.nombre}`, p.nombre);
+      }
       for (const p of a._personas) {
         if (p._tokens.length >= 2 && p._ns.some(v => N.includes(" " + v + " "))) anota(a, 80, `relacionado: ${p.nombre}`);
         else if (p._tokens.length >= 3 && p._tokens.every(w => palabras.has(w))) anota(a, 65, `relacionado: ${p.nombre}`);
@@ -569,6 +578,20 @@ importScripts("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/worker.min.j
     const texto = r.value || "";
     return { texto, metodo: "texto de Word", calidad: palabrasReales(texto) >= 8 ? "buena" : "mala", confOcr: null, imagenes: [] };
   }
+  // Número de siniestro o reclamación de la aseguradora («SINIESTRO NO 2026HI001310055», «RECLAMACION: 0123456»)
+  function siniestroEnTexto(N){
+    const t = N.split(" ");
+    for (let i = 0; i < t.length; i++) {
+      if (!/^(SINIESTRO|RECLAMACION)$/.test(t[i])) continue;
+      let j = i + 1;
+      while (j < t.length && /^(NO|NUM|NUMERO|DE|FOLIO|N)$/.test(t[j])) j++;
+      for (let k = 1; k <= 3 && j + k <= t.length; k++) {
+        const v = t.slice(j, j + k).join("");
+        if (/^[A-Z0-9]{5,20}$/.test(v) && (v.match(/\d/g) || []).length >= 5) return v;
+      }
+    }
+    return "";
+  }
   function tipoPorTexto(N){
     for (const [p, t] of TIPO_POR_PALABRA) if (new RegExp("\\b" + p).test(N)) return t;
     return "";
@@ -610,6 +633,7 @@ Responde SOLO un objeto JSON con estas claves:
 - "grupo": "SAYER CLIENTES" si el documento es de la póliza de grupo de Sayer, "BANCO DE ALIMENTOS" si es de la de Banco de Alimentos (BAMEX), o null.
 - "es_del_grupo": true si el documento trata de la póliza de grupo completa (carátula, endoso o renovación del grupo, listado de asegurados) y no de una persona en particular; si no, false.
 - "fecha_doc": fecha de emisión AAAA-MM-DD, o null.
+- "siniestro": número de siniestro o de reclamación que asignó la aseguradora (no el folio de una factura ni el número de póliza), o null.
 - "rfc": RFC del asegurado o receptor si aparece, o null.
 - "total": importe total si es factura o recibo (número), o null.
 - "confianza": "Alta" (nombre completo o RFC del cliente en el documento), "Media" (nombre de un relacionado del candidato o nombre casi completo), "Baja" (coincidencia parcial o dudosa) o "Ninguna".
@@ -707,6 +731,14 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     // Lau archiva los documentos de esta persona en la carpeta de otra (p. ej. el esposo titular en la carpeta de ella)
     const reg = cliente && estado.asegurados.find(a => a.cliente === cliente);
     if (reg && reg.archivar_en && enCatalogo(reg.archivar_en)) { por = `${por} · Lau lo archiva en ${reg.archivar_en}`; cliente = reg.archivar_en; }
+    // Empresa: el documento va a la carpeta del afectado; si no se sabe cuál, se pregunta
+    const cand = cliente && locales.find(c => c.cliente === cliente);
+    it.afectado = (cand && cand.afectado) || null;
+    const regEmp = cliente && estado.asegurados.find(a => a.cliente === cliente);
+    if (regEmp && regEmp._empresa && !it.afectado) {
+      it.aviso = (it.aviso ? it.aviso + " · " : "") + "Es de una empresa: elige el afectado (alumno o trabajador) o «Es documento de la empresa»";
+      if (confianza === "Alta") confianza = "Media";
+    }
     // El documento menciona un grupo distinto al del asegurado: no se guarda sin que Lau lo vea
     const carteraCliente = cliente ? estado.carteraDe.get(cliente) : "";
     if (cliente && it.grupoLeido && carteraCliente && carteraCliente !== it.grupoLeido) {
@@ -746,6 +778,7 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     it.fecha_doc = cfdi ? cfdi.fecha : fechaPorTexto(N);
     it.rfc = cfdi ? cfdi.rfc : ""; it.total = cfdi ? cfdi.total : "";
     it.relacion = cfdi ? cfdi.relacion : null;
+    it.siniestro = cfdi ? "" : siniestroEnTexto(N);
     const locales = N ? coincidencias(texto) : [];
     // Pista: la carpeta donde Lau lo tenía (y el nombre del archivo). Solo cuenta si apunta a una sola persona con nombre claro
     const pistas = it.carpeta ? coincidencias(it.carpeta.split("/").reverse().join(" / ")) : [];
@@ -774,6 +807,8 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
         if (ia.rfc) it.rfc = String(ia.rfc).toUpperCase().replace(/[^A-Z0-9&Ñ]/g, "");
         if (ia.total != null && ia.total !== "") it.total = String(ia.total);
         if (!it.relacion) it.relacion = relacionLimpia(ia.relacion, it.tipo);
+        const sin = String(ia.siniestro || (it.relacion && it.relacion.reclamacion) || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+        if (!it.siniestro && /^[A-Z0-9]{5,20}$/.test(sin) && (sin.match(/\d/g) || []).length >= 5) it.siniestro = sin;
       }
     }
     // Lo que Claude leyó (p. ej. el nombre escrito a mano) se busca también en la base: respalda o corrige su propuesta
@@ -833,7 +868,7 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
   // ---------- Base de datos del embudo ----------
   const ENTRADA = (it) => ({ nombre: it.nombre, tamano: it.tamano, estado: it.etapa === "listo" ? (it.cliente || it.nivel === "grupo" ? "clasificado" : "por identificar") : it.etapa === "pregunta" ? "por confirmar" : it.etapa,
     cliente: it.cliente || null, cartera: it.nivel === "grupo" ? it.grupo : it.cliente ? (estado.carteraDe.get(it.cliente) || "") : "", sugerido: it.sugerido || null,
-    nivel: it.nivel || "asegurado", grupo: it.grupo || "",
+    nivel: it.nivel || "asegurado", grupo: it.grupo || "", empresa: it.empresa || "", afectado: it.afectado || "", siniestro: it.siniestro || "",
     tipo: it.tipo || "Otro", fecha_doc: it.fecha_doc || "", rfc: it.rfc || "", total: it.total || "", confianza: it.confianza || "",
     identificado_por: it.identificado_por || "", candidato_cliente: it.candidato_cliente || null, nombre_leido: it.nombre_leido || "",
     motivo: it.motivo || "", carpeta: it.carpeta || "", metodo: it.metodo || "", calidad_lectura: it.calidad_lectura || "", conf_ocr: it.conf_ocr == null ? null : it.conf_ocr, decidido_por: it.decidido_por || "", corregido: !!it.corregido, propuesto: it.propuesto_original || it.sugerido || null, anterior: it.anterior || null,
@@ -890,6 +925,12 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     if (caja) { const t = caja.querySelector("select[data-campo=tipo]"), f = caja.querySelector("input[data-campo=fecha]"); if (t) it.tipo = t.value; if (f) it.fecha_doc = f.value; }
     const propuesto = it.propuesto_original || it.sugerido || null;   // lo que proponía el clasificador antes de que Lau eligiera
     it.corregido = !!(cliente && propuesto && propuesto !== cliente);
+    if (caja) { const sn = caja.querySelector("[data-campo=siniestro]"), af = caja.querySelector("[data-campo=afectado]");
+      if (sn) it.siniestro = sn.value.toUpperCase().replace(/[^A-Z0-9 -]/g, "").trim();
+      if (af) { const reg = estado.asegurados.find(a => a.cliente === cliente); it.afectado = reg && reg._empresa && af.value.trim() ? normaliza(af.value) : (reg && reg._empresa ? it.afectado : null); } }
+    const regE = cliente && estado.asegurados.find(a => a.cliente === cliente);
+    if (regE && regE._empresa && !it.afectado) { toast(`${cliente} es una empresa: escribe el afectado o pulsa «Es documento de la empresa»`); return; }
+    if (!(regE && regE._empresa)) it.afectado = null;
     it.cliente = cliente; it.etapa = "listo"; it.decidido_por = como || "Lau"; it.candidato_cliente = null; it.nivel = "asegurado";
     if (cliente) { it.confianza = "Alta"; it.identificado_por = it.corregido ? "corregido por Lau" : "confirmado por Lau"; }
     if (cliente && !como) await aprenderDeLau(it, cliente);
@@ -926,6 +967,13 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     await guardarEntrada(it); pintar();
     toast(`${nombre} se agregó a la lista; su expediente se crea al guardar en OneDrive`);
   }
+  async function asignarEmpresa(id, empresa){   // documento de la empresa (póliza, endoso, listado): no de un afectado
+    const it = estado.items.get(id); if (!it) return;
+    Object.assign(it, { nivel: "grupo", grupo: "", empresa, cliente: null, afectado: null, candidato_cliente: null, etapa: "listo", confianza: "Alta",
+      identificado_por: "documento de la empresa", decidido_por: "Lau (empresa)" });
+    await guardarEntrada(it); pintar();
+    toast(`Irá a ${empresa} / ${POLIZA_GRUPO}`);
+  }
   async function asignarGrupo(id, grupo){
     const it = estado.items.get(id); if (!it) return;
     if (!grupo) return toast("Elige la póliza de grupo");
@@ -950,9 +998,10 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
   const destinoDe = (it) => {
     const ext = (it.nombre.match(/\.[^.]+$/) || [""])[0].toLowerCase();
     const f = (it.fecha_doc || fechaLocal(it.hora)).replace(/-/g, "");
+    if (it.nivel === "grupo" && it.empresa) return `${estado.carteraDe.get(it.empresa) || "_Sin cartera"} / ${it.empresa} / ${POLIZA_GRUPO} / ${f}_${TIPO_CORTO[it.tipo] || "DOC"}_nn${ext}`;
     if (it.nivel === "grupo") return `${it.grupo} / ${POLIZA_GRUPO} / ${f}_${TIPO_CORTO[it.tipo] || "DOC"}_nn${ext}`;
     if (!it.cliente) return `_Por identificar / ${it.nombre}`;
-    return `${estado.carteraDe.get(it.cliente) || "_Sin cartera"} / ${it.cliente} / evento abierto o nuevo / ${f}_${TIPO_CORTO[it.tipo] || "DOC"}_nn${ext}`;
+    return `${estado.carteraDe.get(it.cliente) || "_Sin cartera"} / ${it.cliente}${it.afectado ? " / " + it.afectado : ""} / ${it.siniestro ? "Siniestro " + it.siniestro : "evento abierto o nuevo"} / ${f}_${TIPO_CORTO[it.tipo] || "DOC"}_nn${ext}`;
   };
   async function enviar(){
     const listos = [...estado.items.values()].filter(x => x.etapa === "listo");
@@ -969,9 +1018,9 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
         const ruta = `archivos/${String(i + 1).padStart(3, "0")}_${it.nombre.replace(/[\\/:*?"<>|#%]+/g, " ")}`;
         zip.file(ruta, it.file);
         manifiesto.archivos.push({ id: it.id, archivo: ruta, nombre: it.nombre, cliente: it.cliente || null, nivel: it.nivel || "asegurado", grupo: it.grupo || "",
-          cartera: it.nivel === "grupo" ? it.grupo : it.cliente ? (estado.carteraDe.get(it.cliente) || "") : "",
+          cartera: it.nivel === "grupo" ? (it.empresa ? estado.carteraDe.get(it.empresa) || "" : it.grupo) : it.cliente ? (estado.carteraDe.get(it.cliente) || "") : "",
           tipo: it.tipo || "Otro", fecha_doc: it.fecha_doc || "", fecha_recepcion: fechaLocal(it.hora), confianza: it.confianza || "", decidido_por: it.decidido_por || "",
-          candidato_cliente: it.candidato_cliente || null,
+          candidato_cliente: it.candidato_cliente || null, afectado: it.afectado || null, siniestro: it.siniestro || null, empresa: it.empresa || null,
           relacion: it.cliente && it.nivel !== "grupo" ? (it.relacion || null) : null });
       });
       zip.file("manifiesto.json", JSON.stringify(manifiesto, null, 1));
@@ -1007,7 +1056,14 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
       ${ops ? `<div class="opciones">${ops}</div>` : `<div class="muted">No encontré a nadie de la base en este documento.</div>`}
       <input type="search" data-campo="buscar" placeholder="Buscar otro: nombre, RFC, póliza o dependiente" aria-label="Buscar asegurado para ${esc(it.nombre)}" autocomplete="off">
       <div class="opciones" data-campo="resultados"></div>
-      <div class="campos"><label>Tipo <select data-campo="tipo">${opcionesTipo(it.tipo)}</select></label><label>Fecha <input type="date" data-campo="fecha" value="${esc(it.fecha_doc || "")}"></label></div>
+      <div class="campos"><label>Tipo <select data-campo="tipo">${opcionesTipo(it.tipo)}</select></label><label>Fecha <input type="date" data-campo="fecha" value="${esc(it.fecha_doc || "")}"></label>
+        <label>Siniestro <input type="text" data-campo="siniestro" value="${esc(it.siniestro || "")}" placeholder="si aparece" style="width:150px" aria-label="Número de siniestro o reclamación"></label></div>
+      ${(() => { const emp = (it.candidatos || []).map(c => estado.asegurados.find(a => a.cliente === c.cliente)).find(a => a && a._empresa);
+        if (!emp) return "";
+        const lista = (emp.afectados || []).map(x => typeof x === "string" ? x : x.nombre);
+        return `<div class="campos"><label>Afectado (si es de ${esc(emp.cliente)}) <input type="text" data-campo="afectado" list="af-${esc(it.id)}" value="${esc(it.afectado || "")}" placeholder="alumno o trabajador" style="width:260px"></label>
+          <datalist id="af-${esc(it.id)}">${lista.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
+          <button class="btn sec min" type="button" data-accion="empresa" data-empresa="${esc(emp.cliente)}">Es documento de la empresa</button></div>`; })()}
       <details class="mas"><summary>Otras opciones</summary>
         <div class="nuevo">
           <div class="nuevo-tit">¿Es un asegurado nuevo? Se agrega a la lista y se le abre su expediente.</div>
@@ -1025,7 +1081,7 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
   function tarjetaListo(it){
     return `<div class="archivo" data-id="${esc(it.id)}">
       <div class="fila"><span class="nom">${esc(it.nombre)}</span>${pillConf(it.cliente ? it.confianza : "")}</div>
-      <div class="m"><span><b style="color:var(--fg)">${esc(it.nivel === "grupo" ? "Póliza de grupo · " + etiquetaCartera(it.grupo) : it.cliente || (it.candidato_cliente ? "Alta pendiente: " + it.candidato_cliente : "Sin asegurado"))}</b></span><span>${esc(it.tipo)}</span>${it.fecha_doc ? `<span>${esc(it.fecha_doc)}</span>` : ""}<span>${esc(it.decidido_por === "embudo" ? it.identificado_por : it.decidido_por)}</span></div>
+      <div class="m"><span><b style="color:var(--fg)">${esc(it.nivel === "grupo" ? (it.empresa ? "Documento de la empresa · " + it.empresa : "Póliza de grupo · " + etiquetaCartera(it.grupo)) : it.cliente || (it.candidato_cliente ? "Alta pendiente: " + it.candidato_cliente : "Sin asegurado"))}</b></span><span>${esc(it.tipo)}</span>${it.fecha_doc ? `<span>${esc(it.fecha_doc)}</span>` : ""}<span>${esc(it.decidido_por === "embudo" ? it.identificado_por : it.decidido_por)}</span></div>
       ${it.carpeta ? `<div class="m"><span>origen: ${esc(it.carpeta + "/" + it.nombre)}</span></div>` : ""}
       <div class="ruta">${esc(destinoDe(it))}</div>
       <div class="fila"><span class="muted" style="font-size:.84rem">${esc(it.aviso || "")}</span><span style="display:flex;gap:8px"><button class="btn sec min" type="button" data-accion="ver">Ver archivo</button><button class="btn sec min" type="button" data-accion="reabrir">Cambiar</button></span></div></div>`;
@@ -1082,7 +1138,9 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
       const ruta = `${RAIZ_ARVAL}/${e.destino}`;
       return { url: `${ONEDRIVE_WEB}?id=${encodeURIComponent(ruta)}&parent=${encodeURIComponent(ruta.slice(0, ruta.lastIndexOf("/")))}`, que: "Abrir el archivo en OneDrive" };
     }
-    const carpeta = e.nivel === "grupo" ? `${limpiarCarpeta(e.grupo)}/_Póliza de grupo`
+    const carpeta = e.nivel === "grupo" && e.empresa ? `${limpiarCarpeta(e.cartera || "_Sin cartera")}/${limpiarCarpeta(e.empresa)}/_Póliza de grupo`
+      : e.nivel === "grupo" ? `${limpiarCarpeta(e.grupo)}/_Póliza de grupo`
+      : e.cliente && e.afectado ? `${limpiarCarpeta(e.cartera || "_Sin cartera")}/${limpiarCarpeta(e.cliente)}/${limpiarCarpeta(e.afectado)}`
       : e.cliente ? `${limpiarCarpeta(e.cartera || "_Sin cartera")}/${limpiarCarpeta(e.cliente)}` : "_Por identificar";
     return { url: `${ONEDRIVE_WEB}?id=${encodeURIComponent(RAIZ_ARVAL + "/" + carpeta)}`, que: "Abrir su carpeta en OneDrive" };
   }
@@ -1098,7 +1156,7 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     }
     const ESTADO = { enviado: "descargado, sin confirmar", descargado: "descargado, esperando al programa", colocado: "en OneDrive", clasificado: "clasificado", "por confirmar": "por confirmar", "por identificar": "por identificar", descartado: "descartado" };
     cont.innerHTML = `<div class="tabla-scroll"><table class="t"><thead><tr><th>Archivo</th><th>Asegurado</th><th>Tipo</th><th>Decidió</th><th>Estado</th><th>Hora</th></tr></thead><tbody>${h.map(e => `<tr>
-      <td>${(() => { const l = enlaceOneDrive(e); return l ? `<a href="${esc(l.url)}" target="_blank" rel="noopener" title="${esc(l.que)}">${esc(e.nombre)}</a>${l.que.includes("archivo") ? "" : `<div class="muted" style="font-size:.8rem">abre su carpeta</div>`}` : esc(e.nombre); })()}</td><td>${esc(e.nivel === "grupo" ? "póliza de grupo · " + etiquetaCartera(e.grupo) : e.cliente || (e.candidato_cliente ? "alta: " + e.candidato_cliente : "—"))}</td><td>${esc(e.tipo)}${e.calidad_lectura && e.calidad_lectura !== "buena" ? `<div class="muted" style="font-size:.8rem">lectura ${esc(e.calidad_lectura)}${e.conf_ocr != null ? ` (${esc(e.conf_ocr)}%)` : ""}</div>` : ""}</td>
+      <td>${(() => { const l = enlaceOneDrive(e); return l ? `<a href="${esc(l.url)}" target="_blank" rel="noopener" title="${esc(l.que)}">${esc(e.nombre)}</a>${l.que.includes("archivo") ? "" : `<div class="muted" style="font-size:.8rem">abre su carpeta</div>`}` : esc(e.nombre); })()}</td><td>${esc(e.nivel === "grupo" ? (e.empresa ? "documento de la empresa · " + e.empresa : "póliza de grupo · " + etiquetaCartera(e.grupo)) : e.cliente || (e.candidato_cliente ? "alta: " + e.candidato_cliente : "—"))}</td><td>${esc(e.tipo)}${e.calidad_lectura && e.calidad_lectura !== "buena" ? `<div class="muted" style="font-size:.8rem">lectura ${esc(e.calidad_lectura)}${e.conf_ocr != null ? ` (${esc(e.conf_ocr)}%)` : ""}</div>` : ""}</td>
       <td>${esc(e.decidido_por === "embudo" ? "automático · " + (e.identificado_por || "") : e.decidido_por || "")}${e.corregido ? `<div class="muted" style="font-size:.82rem">corrigió: proponía ${esc(e.propuesto || "")}</div>` : ""}</td><td>${esc(ESTADO[e.estado] || e.estado)}</td><td>${horaCorta(e.hora_envio || e.actualizado || e.hora)}</td></tr>`).join("")}</tbody></table></div>`;
   }
 
@@ -1113,6 +1171,7 @@ ${texto.slice(0, MAX_TEXTO_IA) || "(el OCR no pudo leer texto; usa la imagen)"}`
     else if (a === "nuevo") clienteNuevo(id, caja.querySelector("[data-campo=nuevo]").value, caja.querySelector("[data-campo=cartera]").value, caja.querySelector("[data-campo=rfcnuevo]").value);
     else if (a === "sinCliente") asignar(id, null, "Lau (sin asegurado)");
     else if (a === "grupo") asignarGrupo(id, caja.querySelector("[data-campo=grupo]").value);
+    else if (a === "empresa") asignarEmpresa(id, b.dataset.empresa);
     else if (a === "descartar") descartar(id);
     else if (a === "reabrir") reabrir(id);
   });

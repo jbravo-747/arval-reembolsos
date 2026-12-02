@@ -104,6 +104,7 @@ def preparar_base(lista):
         base.append({**a, "_nombres": variantes(a["nombre"]) + cortos + alias, "_nomApe": nom_ape, "_tokens": fichas(a["nombre"]),
                      "_rfc": "" if normaliza(a.get("rfc")).replace(" ", "") in RFC_ASEGURADORAS else normaliza(a.get("rfc")).replace(" ", ""),
                      "_personas": [{"nombre": p, "_ns": variantes(p), "_tokens": fichas(p)} for p in personas if nombre_de_persona(p) and normaliza(p) not in AGENTES],
+                     "_afectados": [{"nombre": x, "_ns": variantes(x), "_tokens": fichas(x)} for x in (a.get("afectados") or [])],
                      "_polizas": [x for x in (normaliza(p if isinstance(p, str) else p.get("poliza", "")).replace(" ", "") for p in a.get("polizas") or []) if len(x) >= 5]})
     # Una póliza registrada en 2 o más asegurados (la del grupo) no identifica a nadie
     from collections import Counter as _C
@@ -133,10 +134,15 @@ def coincidencias(texto, base):
     palabras = set(N.split())
     por = {}
 
-    def anota(a, score, razon):
+    def anota(a, score, razon, afectado=None):
         k = a.get("cliente")
-        if k and (k not in por or por[k]["score"] < score):
-            por[k] = {"cliente": k, "cartera": a.get("cartera"), "score": score, "razon": razon}
+        if not k:
+            return
+        prev = por.get(k)
+        if not prev or prev["score"] < score or (prev["score"] == score and afectado and not prev.get("afectado")):
+            por[k] = {"cliente": k, "cartera": a.get("cartera"), "score": score, "razon": razon, "afectado": afectado or (prev or {}).get("afectado")}
+        elif afectado and not prev.get("afectado"):
+            prev["afectado"] = afectado
     for a in base:
         if len(a["_rfc"]) >= 12 and a["_rfc"] in sin_esp:
             anota(a, 100, "RFC")
@@ -151,6 +157,11 @@ def coincidencias(texto, base):
         for p in a["_polizas"]:
             if p in palabras or (p in sin_esp and len(p) >= 8):
                 anota(a, 85, "póliza")
+        for p in a.get("_afectados", []):   # empresa > alumno o trabajador afectado
+            if len(p["_tokens"]) >= 2 and any(f" {v} " in N for v in p["_ns"]):
+                anota(a, 92, "afectado", p["nombre"])
+            elif len(p["_tokens"]) >= 3 and all(w in palabras for w in p["_tokens"]):
+                anota(a, 78, "afectado", p["nombre"])
         for p in a["_personas"]:
             if len(p["_tokens"]) >= 2 and any(f" {v} " in N for v in p["_ns"]):
                 anota(a, 80, "relacionado")
@@ -401,7 +412,14 @@ def medir(referencia, base_json, salida):
                 res = "pregunta, sin candidato"
         conteo[res] += 1
         por_aseg[carpeta][res] += 1
-        filas.append({"archivo": d["ruta"], "carpeta_lau": carpeta, "asegurado_lau": verdad or "", "clasificador": cli or "",
+        afect_lau, afect_cls = "", ""
+        if verdad and len(d["ruta"].split("/")) >= 3 and any(x.get("_afectados") for x in base_i if x["cliente"] == verdad):
+            afect_lau = normaliza(re.sub(r"^\d{4,8}\s+", "", d["ruta"].split("/")[1]))
+            top = next((c for c in coincidencias(texto_de_huella(d), base_i) if c["cliente"] == cli), None) if "error" not in d else None
+            afect_cls = (top or {}).get("afectado") or ""
+            ok = afect_cls and set(fichas(afect_cls)) <= set(afect_lau.split())   # la carpeta de Lau puede traer más texto
+            conteo["afectado " + ("correcto" if ok else "sin decidir" if not afect_cls else "distinto")] += 1
+        filas.append({"archivo": d["ruta"], "carpeta_lau": carpeta, "afectado_lau": afect_lau, "afectado_clasificador": afect_cls, "asegurado_lau": verdad or "", "clasificador": cli or "",
                       "confianza": conf, "resultado": res, "tipo": d.get("tipo", ""), "ocr_paginas": d.get("ocr", ""), "letras": d.get("letras", "")})
     with (salida / "detalle.csv").open("w", newline="", encoding="utf-8-sig") as fh:
         w = csv.DictWriter(fh, fieldnames=list(filas[0])); w.writeheader(); w.writerows(filas)

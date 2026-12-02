@@ -123,6 +123,7 @@ footer{font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padd
     <a href="#donde">Dónde queda cada archivo</a>
     <a href="#historial">Historial</a>
     <a href="#lectura">Cómo lee</a>
+    <a href="#siniestros">Empresas y siniestros</a>
     <a href="#relacion">Relación de gastos</a>
     <a href="#aprende">Cómo aprende</a>
     <a href="#problemas">Si algo sale mal</a>
@@ -322,6 +323,16 @@ footer{font-size:.85rem;color:var(--muted);border-top:1px solid var(--line);padd
           <li>Si aun así la lectura sale <b>mala</b>, el documento no se guarda solo: llega a «Te pregunto» con el aviso <i>«La lectura salió mala»</i> para que abras el documento y elijas.</li>
         </ul>
         <p>Un escaneo de muchas páginas puede tardar entre 30 segundos y un minuto; puedes seguir trabajando mientras tanto. El historial indica la calidad de lectura de cada documento («lectura regular» o «lectura mala») y arriba muestra el total de lecturas buenas, regulares y malas.</p>
+      </div>
+    </section>
+
+    <section class="paso" id="siniestros">
+      <h2>Empresas y siniestros</h2>
+      <div class="cuerpo">
+        <ul class="lista">
+          <li><b>Empresas</b> (por ejemplo, una escuela con póliza para sus alumnos y trabajadores): cada persona afectada tiene su carpeta dentro de la empresa: <code>ARVAL CLIENTES / &lt;escuela&gt; / &lt;alumno&gt; / …</code>. Si el documento solo menciona a la empresa, te pregunta de qué afectado es; si es un documento de la empresa (póliza, constancia), usa <b>«Es documento de la empresa»</b> y va a <code>_Póliza de grupo</code> de esa empresa.</li>
+          <li><b>Siniestros:</b> el clasificador lee el número de siniestro o de reclamación de la aseguradora (también lo puedes escribir en la tarjeta). Los documentos de un mismo siniestro quedan juntos en <code>AAAA-MM_Siniestro &lt;número&gt;</code>. Lo que llega antes de conocer el número queda en un evento por fecha y, en cuanto llega un documento con el número, esa carpeta toma el nombre del siniestro.</li>
+        </ul>
       </div>
     </section>
 

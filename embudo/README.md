@@ -47,3 +47,18 @@ relación del expediente y no se guarda en el historial ni en el registro). PADE
 valor (las diferencias van a OBSERVACIONES); una relación hecha a mano se copia antes a `_Respaldo relación`; si el Excel
 está abierto queda en `_Embudo/relaciones_pendientes` y se reintenta. Para una carpeta que ya existe:
 `python cli.py relacion "<carpeta del asegurado>"` (solo con sus XML). El agente se compila con `--hidden-import openpyxl`.
+
+## Campos de la base que vienen de revisiones (no se regeneran)
+
+`asegurados/lista` (clasificador) y `buscador/lista` (panel) llevan campos confirmados a mano que **no salen del Excel**
+de `cli.py cargar-asegurados`: `alias` (otras formas del nombre: la carpeta de Lau, nombre de soltera/casada),
+`afectados` + `tipo: "Empresa"` (empresa > alumno o trabajador afectado), `no_relacionados` (personas que no son
+dependientes), `archivar_en` (los documentos de esta persona se archivan en la carpeta de otra) y los duplicados ya
+unidos. **No regeneres esas listas desde el Excel sin conservarlos**; las revisiones aplicadas están en
+`trabajo/correcciones_sayer/` (antes/después).
+
+## Estructura en Arval
+
+`<Cartera o grupo>/<Asegurado>/<AAAA-MM_Siniestro N | AAAA-MM_Expediente AAAAMMDD>/AAAAMMDD_TIPO_nn.ext`; en empresas
+`<Cartera>/<Empresa>/<Afectado>/<siniestro o evento>/...` y sus documentos propios en `<Empresa>/_Póliza de grupo`.
+El número de siniestro lo lee el clasificador (reglas y Claude); un evento abierto sin número lo toma al llegar.
